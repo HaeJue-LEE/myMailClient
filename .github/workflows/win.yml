@@ -1,0 +1,79 @@
+# The Windows executable, built on GitHub's Windows runner.
+# - When a release is published: built from its tag, and the exe is attached
+#   to the release, where installed Windows apps find it (see electron/updater.ts).
+# - By hand: Actions → "Windows app" → "Run workflow". The exe comes out as the
+#   run's artifact "win-app" only.
+# Built without the Google OAuth client (no secrets are used here).
+name: Windows app
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      # Attaching the exe to the release.
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The write token stays out of .git/config while npm runs install scripts.
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      # The exe is named after package.json's version; for a release it must
+      # be the tag's, or installed apps would never see it.
+      - name: Check the version matches the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$TAG" ]; then
+            echo "package.json is $version but the release is $TAG"
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Unit tests and typecheck
+        run: npm test && npm run typecheck
+
+      - name: Build the Windows executable
+        run: npm run dist:public
+
+      - name: Print SHA-256
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          sha256sum "release/MailClient-${version}.exe"
+
+      - name: Attach the exe to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release upload "$TAG" "release/MailClient-${version}.exe" --clobber --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: win-app
+          path: release/MailClient-*.exe
+          retention-days: 14
+          compression-level: 0
