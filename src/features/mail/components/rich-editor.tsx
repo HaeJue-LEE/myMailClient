@@ -12,11 +12,19 @@ import {
   useRef,
   useState,
 } from "react";
+import { MAX_ATTACHMENT_BYTES } from "@/features/mail/bridge";
+import { formatBytes } from "@/features/mail/components/attachment-picker";
 import {
   EditorToolbar,
   type FormatState,
   STATE_COMMANDS,
 } from "@/features/mail/components/editor-toolbar";
+import {
+  clipboardImages,
+  fileToDataUrl,
+  pastedImageHtml,
+  shouldPasteImages,
+} from "@/features/mail/pasted-images";
 import { escapeHtml } from "@/features/mail/reply";
 import { sanitizeForEditor } from "@/features/mail/sanitize";
 
@@ -73,12 +81,14 @@ export function RichEditor({
   autoFocus,
   label,
   onChange,
+  onImageError,
 }: {
   ref?: Ref<RichEditorHandle>;
   initialHtml: string;
   autoFocus?: boolean;
   label: string;
   onChange?: () => void;
+  onImageError?: (message: string | null) => void;
 }) {
   const editor = useRef<HTMLDivElement>(null);
   /** The editor's last selection, for controls that take focus (selects, panels, the link field). */
@@ -116,6 +126,12 @@ export function RichEditor({
   }, []);
 
   const refreshFormat = useCallback(() => {
+    if (
+      typeof document.queryCommandState !== "function" ||
+      typeof document.queryCommandValue !== "function"
+    ) {
+      return;
+    }
     setFormat({
       on: new Set(STATE_COMMANDS.filter((command) => document.queryCommandState(command))),
       fontName: document
@@ -191,12 +207,85 @@ export function RichEditor({
     onChange?.();
   };
 
+  /** Captures the current selection inside the editor, or the last saved one. */
+  const captureRange = (): Range | null => {
+    const element = editor.current;
+    if (!element) return null;
+    const selection = window.getSelection();
+    const current = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (current && element.contains(current.commonAncestorContainer)) {
+      return current.cloneRange();
+    }
+    const saved = savedRange.current;
+    if (saved && element.contains(saved.commonAncestorContainer)) {
+      return saved.cloneRange();
+    }
+    return null;
+  };
+
+  /** Inserts validated HTML at `range`, keeping undo history when the browser supports it. */
+  const insertHtmlAt = (markup: string, range: Range | null) => {
+    const element = editor.current;
+    if (!element || !markup) return;
+    element.focus();
+    const selection = window.getSelection();
+    if (range && element.contains(range.commonAncestorContainer)) {
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    if (typeof document.execCommand === "function" && document.execCommand("insertHTML", false, markup)) {
+      return;
+    }
+    const target = range && element.contains(range.commonAncestorContainer) ? range : document.createRange();
+    if (!range || !element.contains(range.commonAncestorContainer)) {
+      target.selectNodeContents(element);
+      target.collapse(false);
+    }
+    target.deleteContents();
+    const fragment = target.createContextualFragment(markup);
+    const last = fragment.lastChild;
+    target.insertNode(fragment);
+    if (last) {
+      target.setStartAfter(last);
+      target.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(target);
+    }
+  };
+
+  const pasteImages = async (files: File[], range: Range | null) => {
+    const bytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (bytes > MAX_ATTACHMENT_BYTES) {
+      onImageError?.(
+        `이미지가 너무 큽니다. ${formatBytes(MAX_ATTACHMENT_BYTES)} 이하의 이미지만 붙여넣을 수 있습니다.`,
+      );
+      return;
+    }
+    try {
+      const dataUrls = await Promise.all(files.map(fileToDataUrl));
+      if (!editor.current) return;
+      const markup = pastedImageHtml(dataUrls);
+      if (!markup) return;
+      onImageError?.(null);
+      insertHtmlAt(markup, range);
+      onChange?.();
+    } catch {
+      onImageError?.("클립보드 이미지를 붙여넣지 못했습니다.");
+    }
+  };
+
   const onPaste = (event: ClipboardEvent) => {
     event.preventDefault();
-    insertSanitized(
-      event.clipboardData.getData("text/html"),
-      event.clipboardData.getData("text/plain"),
-    );
+    onImageError?.(null);
+    const html = event.clipboardData.getData("text/html");
+    const text = event.clipboardData.getData("text/plain");
+    const images = clipboardImages(event.clipboardData);
+    if (shouldPasteImages(images, html)) {
+      // Clipboard items and selection must be captured synchronously before awaiting reads.
+      void pasteImages(images, captureRange());
+      return;
+    }
+    insertSanitized(html, text);
   };
 
   const onDrop = (event: DragEvent) => {

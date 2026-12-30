@@ -472,14 +472,16 @@ export function createPop3Backend(account: MailAccountCredentials): MailBackend 
 
     openDraft: async (messageId) => {
       const { parsed } = await loadMessage(messageId);
-      const attachments = parsed.attachments.map(
-        (attachment, index): FileAttachment => ({
-          kind: "file",
-          filename: attachment.filename || `attachment-${index + 1}`,
-          mimeType: attachment.contentType || "application/octet-stream",
-          data: attachment.content,
-        }),
-      );
+      const attachments = parsed.attachments
+        .filter((attachment) => !(attachment.related && parsed.html))
+        .map(
+          (attachment, index): FileAttachment => ({
+            kind: "file",
+            filename: attachment.filename || `attachment-${index + 1}`,
+            mimeType: attachment.contentType || "application/octet-stream",
+            data: attachment.content,
+          }),
+        );
       return {
         draftId: messageId,
         from: addressText(parsed.from),

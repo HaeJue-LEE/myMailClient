@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectInlineParts,
   decodeEntities,
   displayName,
   emailAddress,
   hasRealAttachment,
+  inlineCidImages,
   toMailMessage,
   toThreadSummary,
 } from "./parse";
@@ -204,5 +206,51 @@ describe("toThreadSummary attachment flag", () => {
     const plain = { payload: { mimeType: "text/plain", headers: [{ name: "Subject", value: "s" }] } };
     expect(toThreadSummary({ id: "t", messages: [plain, withFile] }).hasAttachment).toBe(true);
     expect(toThreadSummary({ id: "t", messages: [plain] }).hasAttachment).toBe(false);
+  });
+});
+
+describe("inline cid image resolution", () => {
+  it("resolves inline data and attachmentId cid parts into data URIs and reports resolved attachmentIds", async () => {
+    const png1 = Buffer.from([137, 80, 78, 71]);
+    const jpg2 = Buffer.from([255, 216, 255]);
+    const parts = collectInlineParts({
+      mimeType: "multipart/related",
+      parts: [
+        { mimeType: "text/html" },
+        {
+          mimeType: "image/png",
+          filename: "a.png",
+          headers: [{ name: "Content-ID", value: "<img1@mailclient>" }],
+          body: { data: png1.toString("base64url") },
+        },
+        {
+          mimeType: "image/jpeg",
+          filename: "b.jpg",
+          headers: [{ name: "Content-ID", value: "<IMG2@MailClient>" }],
+          body: { attachmentId: "att-inline-2", size: 3 },
+        },
+        {
+          mimeType: "image/svg+xml",
+          filename: "evil.svg",
+          headers: [{ name: "Content-ID", value: "<svg@x>" }],
+          body: { data: Buffer.from("<svg/>").toString("base64url") },
+        },
+      ],
+    });
+    expect(parts).toHaveLength(2);
+
+    const { html, resolvedAttachmentIds } = await inlineCidImages(
+      '<img src="cid:img1@mailclient"><img src="cid:img2@mailclient"><img src="cid:svg@x">',
+      parts,
+      async (attachmentId) => {
+        expect(attachmentId).toBe("att-inline-2");
+        return jpg2;
+      },
+    );
+
+    expect(html).toContain(`data:image/png;base64,${png1.toString("base64")}`);
+    expect(html).toContain(`data:image/jpeg;base64,${jpg2.toString("base64")}`);
+    expect(html).toContain('src="cid:svg@x"');
+    expect([...resolvedAttachmentIds]).toEqual(["att-inline-2"]);
   });
 });

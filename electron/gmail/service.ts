@@ -8,7 +8,13 @@ import type {
 } from "@/features/mail/types";
 import { buildMimeMessage, type OutgoingMessage } from "./mime";
 import { GMAIL_COST as COST, paced } from "./pacer";
-import { hasRealAttachment, toMailThread, toThreadSummary } from "./parse";
+import {
+  collectInlineParts,
+  hasRealAttachment,
+  inlineCidImages,
+  toMailThread,
+  toThreadSummary,
+} from "./parse";
 
 type Gmail = gmail_v1.Gmail;
 
@@ -211,11 +217,42 @@ export async function listThreads(gmail: Gmail, params: ListParams): Promise<Thr
   return { threads, nextPageToken: data.nextPageToken ?? null };
 }
 
+/** Replaces `cid:` inline images in `message.html` with `data:` URIs. */
+export async function resolveGmailInlineImages(
+  gmail: Gmail,
+  message: { id: string; html: string | null; attachments: { attachmentId: string }[] },
+  rawMessage: gmail_v1.Schema$Message,
+) {
+  if (!message.html || !/\bcid:/i.test(message.html)) return;
+  const inlineParts = collectInlineParts(rawMessage.payload);
+  if (inlineParts.length === 0) return;
+  const { html, resolvedAttachmentIds } = await inlineCidImages(
+    message.html,
+    inlineParts,
+    (attachmentId) => getAttachmentData(gmail, message.id, attachmentId),
+  );
+  message.html = html;
+  if (resolvedAttachmentIds.size > 0) {
+    message.attachments = message.attachments.filter(
+      (attachment) => !resolvedAttachmentIds.has(attachment.attachmentId),
+    );
+  }
+}
+
 export async function getThread(gmail: Gmail, id: string) {
   const { data } = await paced(COST.threadsGetFull, () =>
     gmail.users.threads.get({ userId: USER, id, format: "full" }),
   );
-  return toMailThread(data);
+  const thread = toMailThread(data);
+  const rawMessages = data.messages ?? [];
+  await Promise.all(
+    thread.messages.map((message, index) =>
+      rawMessages[index]
+        ? resolveGmailInlineImages(gmail, message, rawMessages[index])
+        : Promise.resolve(),
+    ),
+  );
+  return thread;
 }
 
 /** Gmail has no batch endpoint for threads, so bulk actions fan out per thread. */

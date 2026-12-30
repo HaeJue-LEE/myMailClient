@@ -20,6 +20,7 @@ import {
 } from "@/features/mail/bridge";
 import {
   AttachmentPicker,
+  formatBytes,
   readFiles,
   totalAttachmentSize,
 } from "@/features/mail/components/attachment-picker";
@@ -34,6 +35,10 @@ import {
   RichEditor,
   type RichEditorHandle,
 } from "@/features/mail/components/rich-editor";
+import {
+  editorInlineImageBytes,
+  inlineImageBytes,
+} from "@/features/mail/pasted-images";
 import { QUOTE_MARK } from "@/features/mail/reply";
 import { SchedulePicker } from "@/features/mail/components/schedule-picker";
 import { draftHref, labelHref, SCHEDULED_HREF } from "@/features/mail/routes";
@@ -231,6 +236,11 @@ export function ComposeForm({ start }: { start: ComposeStart }) {
     start.attachments,
   );
   const attachmentsRef = useRef(attachments);
+  const [inlineImageTotal, setInlineImageTotal] = useState(() =>
+    inlineImageBytes(start.bodyHtml),
+  );
+  const inlineImageTotalRef = useRef(inlineImageTotal);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [moveFailed, setMoveFailed] = useState(false);
@@ -238,8 +248,9 @@ export function ComposeForm({ start }: { start: ComposeStart }) {
   const schedule = useScheduleSend();
   const isSubmitting = isPending || isSuccess || schedule.isPending || schedule.isSuccess;
   const attachmentTotal = totalAttachmentSize(attachments);
-  const tooLarge = attachmentTotal > MAX_ATTACHMENT_BYTES;
-  const autosaveOff = attachmentTotal > AUTOSAVE_MAX_ATTACHMENT_BYTES;
+  const mediaTotal = attachmentTotal + inlineImageTotal;
+  const tooLarge = mediaTotal > MAX_ATTACHMENT_BYTES;
+  const autosaveOff = mediaTotal > AUTOSAVE_MAX_ATTACHMENT_BYTES;
 
   /** The message as it stands; invalid addresses are left out of drafts. */
   const readMessage = (): SendMessageInput | null => {
@@ -265,13 +276,29 @@ export function ComposeForm({ start }: { start: ComposeStart }) {
     read: readMessage,
     delayMs: AUTOSAVE_DELAY_MS,
   });
-  const changed = () => draft.markDirty(!autosaveOff);
+  const syncInlineImageSize = () => {
+    const next = editorInlineImageBytes(editor.current?.element() ?? null);
+    inlineImageTotalRef.current = next;
+    setInlineImageTotal(next);
+    return next;
+  };
+  const changed = () => {
+    const total = totalAttachmentSize(attachmentsRef.current) + inlineImageTotalRef.current;
+    draft.markDirty(total <= AUTOSAVE_MAX_ATTACHMENT_BYTES);
+  };
+  const editorChanged = () => {
+    const inlineBytes = syncInlineImageSize();
+    const total = totalAttachmentSize(attachmentsRef.current) + inlineBytes;
+    draft.markDirty(total <= AUTOSAVE_MAX_ATTACHMENT_BYTES);
+  };
 
   const updateAttachments = (next: (current: ComposeAttachment[]) => ComposeAttachment[]) => {
     const value = next(attachmentsRef.current);
     attachmentsRef.current = value;
     setAttachments(value);
-    draft.markDirty(totalAttachmentSize(value) <= AUTOSAVE_MAX_ATTACHMENT_BYTES);
+    draft.markDirty(
+      totalAttachmentSize(value) + inlineImageTotalRef.current <= AUTOSAVE_MAX_ATTACHMENT_BYTES,
+    );
   };
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -483,9 +510,21 @@ export function ComposeForm({ start }: { start: ComposeStart }) {
           label="내용"
           initialHtml={start.bodyHtml}
           autoFocus={start.focus === "body"}
-          // Formatting commands change the content without an input event.
-          onChange={changed}
+          // Formatting commands and image pastes change the content without an input event.
+          onChange={editorChanged}
+          onImageError={setImageError}
         />
+        {imageError && (
+          <p role="alert" className="mt-1 text-sm text-red-600">
+            {imageError}
+          </p>
+        )}
+        {inlineImageTotal > 0 && tooLarge && attachmentTotal <= MAX_ATTACHMENT_BYTES && (
+          <p role="alert" className="mt-1 text-sm text-red-600">
+            본문 이미지와 첨부파일 합계가 너무 큽니다. 합계{" "}
+            {formatBytes(MAX_ATTACHMENT_BYTES)} 이하로 줄여 주세요.
+          </p>
+        )}
       </div>
 
       <AttachmentPicker

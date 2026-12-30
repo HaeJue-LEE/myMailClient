@@ -1,4 +1,6 @@
+import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
+import { listedAttachments, parsedHasAttachment } from "../imap/parse";
 import { buildMimeMessage, buildRawMessage, formatDate, formatMailbox, safeFilename } from "./mime";
 
 const base = {
@@ -140,6 +142,44 @@ describe("buildRawMessage", () => {
     expect(message).toContain("Content-Type: text/plain; charset=UTF-8");
     expect(message).toContain("Content-Type: text/html; charset=UTF-8");
     expect(message).toContain(`--${boundary}--`);
+  });
+
+  it("embeds inline images in multipart/related and round-trips through mailparser", async () => {
+    const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const raw = buildMimeMessage({
+      ...base,
+      html: '<p>look:</p><img src="cid:img1@mailclient">',
+      inlineImages: [
+        { cid: "img1@mailclient", filename: "image-1.png", mimeType: "image/png", data: png },
+      ],
+    });
+    expect(raw).toContain("Content-Type: multipart/related;");
+    expect(raw).toContain("Content-Disposition: inline;");
+    expect(raw).toContain("Content-ID: <img1@mailclient>");
+
+    const parsed = await simpleParser(raw);
+    expect(parsed.html).toContain(`data:image/png;base64,${Buffer.from(png).toString("base64")}`);
+    expect(parsedHasAttachment(parsed)).toBe(false);
+    expect(listedAttachments(parsed)).toEqual([]);
+
+    // With a regular file attachment alongside the inline image:
+    const withFile = await simpleParser(
+      buildMimeMessage({
+        ...base,
+        html: '<img src="cid:img1@mailclient">',
+        inlineImages: [
+          { cid: "img1@mailclient", filename: "image-1.png", mimeType: "image/png", data: png },
+        ],
+        attachments: [
+          { filename: "report.pdf", mimeType: "application/pdf", data: Uint8Array.from([1, 2, 3]) },
+        ],
+      }),
+    );
+    expect(withFile.html).toContain("data:image/png;base64,");
+    expect(parsedHasAttachment(withFile)).toBe(true);
+    expect(listedAttachments(withFile)).toEqual([
+      expect.objectContaining({ filename: "report.pdf", mimeType: "application/pdf" }),
+    ]);
   });
 });
 

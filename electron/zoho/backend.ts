@@ -54,7 +54,13 @@ export function dropZohoCaches(accountId: string) {
   }
 }
 
-type UploadedAttachment = { storeName: string; attachmentPath: string; attachmentName: string };
+type UploadedAttachment = {
+  storeName: string;
+  attachmentPath: string;
+  attachmentName: string;
+  url?: string;
+  cid?: string;
+};
 
 /** A Zoho Mail account, through the Zoho Mail API. Each message is a conversation of its own. */
 export function createZohoBackend(account: ZohoAccount): MailBackend {
@@ -145,26 +151,36 @@ export function createZohoBackend(account: ZohoAccount): MailBackend {
   };
 
   /** Uploads attachments for a message about to be sent or saved. */
+  const uploadOne = async (
+    attachment: { filename: string; data: Uint8Array },
+    isInline: boolean,
+  ) => {
+    const result = await api<UploadedAttachment | UploadedAttachment[]>("/messages/attachments", {
+      method: "POST",
+      query: { fileName: safeFilename(attachment.filename), isInline },
+      body: attachment.data,
+      // Zoho refuses the file's own type (415, checked with text/plain);
+      // it takes the type from the file name.
+      contentType: "application/octet-stream",
+    });
+    const item = Array.isArray(result) ? result[0] : result;
+    if (!item?.storeName || !item.attachmentPath) {
+      throw new MailServerError("server_error", "Zoho did not store the attachment");
+    }
+    return {
+      storeName: String(item.storeName),
+      attachmentPath: item.attachmentPath,
+      attachmentName: item.attachmentName,
+      url: typeof item.url === "string" && item.url ? item.url : undefined,
+      cid: typeof item.cid === "string" && item.cid ? item.cid : undefined,
+    };
+  };
+
   const upload = async (attachments: { filename: string; data: Uint8Array }[]) => {
-    const uploaded: UploadedAttachment[] = [];
+    const uploaded: { storeName: string; attachmentPath: string; attachmentName: string }[] = [];
     for (const attachment of attachments) {
-      const result = await api<UploadedAttachment | UploadedAttachment[]>("/messages/attachments", {
-        method: "POST",
-        query: { fileName: safeFilename(attachment.filename), isInline: false },
-        body: attachment.data,
-        // Zoho refuses the file's own type (415, checked with text/plain);
-        // it takes the type from the file name.
-        contentType: "application/octet-stream",
-      });
-      const item = Array.isArray(result) ? result[0] : result;
-      if (!item?.storeName || !item.attachmentPath) {
-        throw new MailServerError("server_error", "Zoho did not store the attachment");
-      }
-      uploaded.push({
-        storeName: String(item.storeName),
-        attachmentPath: item.attachmentPath,
-        attachmentName: item.attachmentName,
-      });
+      const { storeName, attachmentPath, attachmentName } = await uploadOne(attachment, false);
+      uploaded.push({ storeName, attachmentPath, attachmentName });
     }
     return uploaded;
   };
@@ -173,6 +189,32 @@ export function createZohoBackend(account: ZohoAccount): MailBackend {
   const messageFields = async (input: Parameters<MailBackend["sendMessage"]>[0]) => {
     const message = await buildOutgoing(source, account.email, input);
     const attachments = await upload(message.attachments ?? []);
+    let html = message.html;
+    if (html && message.inlineImages?.length) {
+      for (const image of message.inlineImages) {
+        const uploaded = await uploadOne(image, true);
+        const placeholder = `cid:${image.cid}`;
+        if (uploaded.url) {
+          html = html.replaceAll(placeholder, uploaded.url);
+          attachments.push({
+            storeName: uploaded.storeName,
+            attachmentPath: uploaded.attachmentPath,
+            attachmentName: uploaded.attachmentName,
+          });
+        } else if (uploaded.cid) {
+          html = html.replaceAll(placeholder, `cid:${uploaded.cid}`);
+          attachments.push({
+            storeName: uploaded.storeName,
+            attachmentPath: uploaded.attachmentPath,
+            attachmentName: uploaded.attachmentName,
+          });
+        } else {
+          // Fallback to inline data URI if Zoho did not return an inline reference.
+          const dataUrl = `data:${image.mimeType};base64,${Buffer.from(image.data).toString("base64")}`;
+          html = html.replaceAll(placeholder, dataUrl);
+        }
+      }
+    }
     return {
       fields: {
         fromAddress: account.email,
@@ -180,8 +222,8 @@ export function createZohoBackend(account: ZohoAccount): MailBackend {
         ...(message.cc?.length ? { ccAddress: message.cc.join(",") } : {}),
         ...(message.bcc?.length ? { bccAddress: message.bcc.join(",") } : {}),
         subject: message.subject,
-        content: message.html ?? message.text,
-        mailFormat: message.html ? "html" : "plaintext",
+        content: html ?? message.text,
+        mailFormat: html ? "html" : "plaintext",
         encoding: "UTF-8",
         ...(attachments.length ? { attachments } : {}),
       },
@@ -355,14 +397,16 @@ export function createZohoBackend(account: ZohoAccount): MailBackend {
 
     openDraft: async (messageId) => {
       const parsed = await loadMessage(messageId);
-      const attachments = parsed.attachments.map(
-        (attachment, index): FileAttachment => ({
-          kind: "file",
-          filename: attachment.filename || `attachment-${index + 1}`,
-          mimeType: attachment.contentType || "application/octet-stream",
-          data: attachment.content,
-        }),
-      );
+      const attachments = parsed.attachments
+        .filter((attachment) => !(attachment.related && parsed.html))
+        .map(
+          (attachment, index): FileAttachment => ({
+            kind: "file",
+            filename: attachment.filename || `attachment-${index + 1}`,
+            mimeType: attachment.contentType || "application/octet-stream",
+            data: attachment.content,
+          }),
+        );
       return {
         draftId: messageId,
         from: addressText(parsed.from),

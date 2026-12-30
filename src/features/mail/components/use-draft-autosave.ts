@@ -4,17 +4,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { draftListKey, draftRequests } from "@/features/mail/api";
 import type { SendMessageInput } from "@/features/mail/bridge";
+import { hasInlineImages } from "@/features/mail/pasted-images";
 
 export type DraftState = "idle" | "saving" | "saved" | "error";
 
 /** True when there is anything worth keeping as a draft. */
-function hasContent(message: SendMessageInput) {
+export function hasContent(message: SendMessageInput) {
   return Boolean(
     message.to.length ||
       message.cc.length ||
       message.bcc.length ||
       message.subject.trim() ||
       message.text.trim() ||
+      hasInlineImages(message.html) ||
       message.attachments?.length,
   );
 }

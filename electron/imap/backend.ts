@@ -326,14 +326,16 @@ export function createImapBackend(account: MailAccountCredentials): MailBackend 
 
     openDraft: async (messageId) => {
       const { parsed } = await run((client) => loadMessage(client, messageId));
-      const attachments = parsed.attachments.map(
-        (attachment, index): FileAttachment => ({
-          kind: "file",
-          filename: attachment.filename || `attachment-${index + 1}`,
-          mimeType: attachment.contentType || "application/octet-stream",
-          data: attachment.content,
-        }),
-      );
+      const attachments = parsed.attachments
+        .filter((attachment) => !(attachment.related && parsed.html))
+        .map(
+          (attachment, index): FileAttachment => ({
+            kind: "file",
+            filename: attachment.filename || `attachment-${index + 1}`,
+            mimeType: attachment.contentType || "application/octet-stream",
+            data: attachment.content,
+          }),
+        );
       return {
         draftId: messageId,
         from: addressText(parsed.from),

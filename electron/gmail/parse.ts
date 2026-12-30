@@ -111,6 +111,126 @@ function collect(part: Part, result: Pick<MailMessage, "html" | "text" | "attach
   part.parts?.forEach((child) => collect(child, result));
 }
 
+export type GmailInlinePart = {
+  cid: string;
+  mimeType: string;
+  attachmentId?: string;
+  data?: string;
+};
+
+const INLINE_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/avif",
+]);
+
+function normalizeContentId(raw: string) {
+  return raw.trim().replace(/^<|>$/g, "").trim();
+}
+
+/** Collects image MIME parts carrying a Content-ID header (inline images). */
+export function collectInlineParts(payload: Part | undefined): GmailInlinePart[] {
+  const parts: GmailInlinePart[] = [];
+  const visit = (part: Part) => {
+    const rawCid = partHeader(part, "Content-ID");
+    const mimeType = (part.mimeType ?? "").toLowerCase().split(";")[0].trim();
+    const normalizedType = mimeType === "image/jpg" ? "image/jpeg" : mimeType;
+    if (
+      rawCid &&
+      INLINE_IMAGE_TYPES.has(normalizedType) &&
+      (part.body?.data || part.body?.attachmentId)
+    ) {
+      const cid = normalizeContentId(rawCid);
+      if (cid) {
+        parts.push({
+          cid,
+          mimeType: normalizedType,
+          attachmentId: part.body?.attachmentId ?? undefined,
+          data: part.body?.data ?? undefined,
+        });
+      }
+    }
+    part.parts?.forEach(visit);
+  };
+  if (payload) visit(payload);
+  return parts;
+}
+
+const CID_SRC = /(\bsrc\s*=\s*)(["'])cid:([^"']+)\2/gi;
+
+/**
+ * Replaces `cid:` image sources in `html` with `data:` URIs using `parts` and
+ * returns the attachmentIds of the parts that were embedded so callers can
+ * omit them from the downloadable attachment list.
+ */
+export async function inlineCidImages(
+  html: string,
+  parts: readonly GmailInlinePart[],
+  loadAttachment: (attachmentId: string) => Promise<Buffer>,
+): Promise<{ html: string; resolvedAttachmentIds: Set<string> }> {
+  const resolvedAttachmentIds = new Set<string>();
+  if (!html || parts.length === 0 || !/\bcid:/i.test(html)) {
+    return { html, resolvedAttachmentIds };
+  }
+
+  const byCid = new Map<string, GmailInlinePart>();
+  for (const part of parts) {
+    const key = part.cid.toLowerCase();
+    if (!byCid.has(key)) byCid.set(key, part);
+  }
+
+  const dataUrls = new Map<string, string>();
+  const referenced = new Set<string>();
+  for (const match of html.matchAll(CID_SRC)) {
+    const rawId = match[3];
+    let decoded = rawId;
+    try {
+      decoded = decodeURIComponent(rawId);
+    } catch {
+      // Keep raw id when not valid percent-encoding.
+    }
+    const key = normalizeContentId(decoded).toLowerCase();
+    if (byCid.has(key)) referenced.add(key);
+  }
+
+  for (const key of referenced) {
+    const part = byCid.get(key);
+    if (!part) continue;
+    try {
+      const bytes = part.data
+        ? Buffer.from(part.data, "base64url")
+        : part.attachmentId
+          ? await loadAttachment(part.attachmentId)
+          : null;
+      if (!bytes) continue;
+      dataUrls.set(key, `data:${part.mimeType};base64,${bytes.toString("base64")}`);
+      if (part.attachmentId) resolvedAttachmentIds.add(part.attachmentId);
+    } catch {
+      // Leave unresolved cid intact if fetching an inline part fails.
+    }
+  }
+
+  if (dataUrls.size === 0) return { html, resolvedAttachmentIds };
+
+  const rewritten = html.replace(
+    CID_SRC,
+    (full, prefix: string, quote: string, rawId: string) => {
+      let decoded = rawId;
+      try {
+        decoded = decodeURIComponent(rawId);
+      } catch {
+        // Keep raw id when not valid percent-encoding.
+      }
+      const url = dataUrls.get(normalizeContentId(decoded).toLowerCase());
+      return url ? `${prefix}${quote}${url}${quote}` : full;
+    },
+  );
+  return { html: rewritten, resolvedAttachmentIds };
+}
+
 export function toMailMessage(message: Message): MailMessage {
   const body: Pick<MailMessage, "html" | "text" | "attachments"> = {
     html: null,

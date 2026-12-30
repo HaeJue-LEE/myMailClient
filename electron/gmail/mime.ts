@@ -7,6 +7,14 @@ export type OutgoingAttachment = {
   data: Uint8Array;
 };
 
+export type OutgoingInlineImage = {
+  /** Content-ID without surrounding angle brackets, e.g. `<uuid>@mailclient`. */
+  cid: string;
+  filename: string;
+  mimeType: string;
+  data: Uint8Array;
+};
+
 export type OutgoingMessage = {
   from: string;
   to: string[];
@@ -18,6 +26,7 @@ export type OutgoingMessage = {
   inReplyTo?: string;
   references?: string;
   attachments?: OutgoingAttachment[];
+  inlineImages?: OutgoingInlineImage[];
   /**
    * `Date` and `Message-ID` headers. Gmail adds its own, so they are set only
    * for mail that goes out over SMTP or is stored over IMAP.
@@ -136,7 +145,7 @@ function textPart(subtype: "plain" | "html", content: string) {
   ].join(CRLF);
 }
 
-function multipart(subtype: "alternative" | "mixed", parts: string[]) {
+function multipart(subtype: "alternative" | "mixed" | "related", parts: string[]) {
   const boundary = `----=_mail_${randomUUID()}`;
   return [
     `Content-Type: multipart/${subtype}; boundary="${boundary}"`,
@@ -174,6 +183,23 @@ function attachmentPart(attachment: OutgoingAttachment) {
   ].join(CRLF);
 }
 
+function inlinePart(image: OutgoingInlineImage) {
+  const filename = safeFilename(image.filename);
+  const mimeType = MIME_TYPE.test(image.mimeType)
+    ? image.mimeType.toLowerCase()
+    : FALLBACK_MIME_TYPE;
+  const quoted = quotedFilename(filename);
+  const cid = stripLineBreaks(image.cid).replace(/[<>]/g, "").trim();
+  return [
+    `Content-Type: ${mimeType}; name="${quoted}"`,
+    `Content-Disposition: inline; filename="${quoted}"; filename*=${extendedValue(filename)}`,
+    `Content-ID: <${cid}>`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    base64Lines(image.data),
+  ].join(CRLF);
+}
+
 function addressHeader(name: string, addresses: string[] | undefined) {
   return addresses?.length
     ? [`${name}: ${addresses.map(stripLineBreaks).join(", ")}`]
@@ -202,13 +228,20 @@ export function buildMimeMessage(message: OutgoingMessage) {
     "MIME-Version: 1.0",
   ];
 
-  const body =
+  const htmlEntity =
     message.html === undefined
+      ? undefined
+      : message.inlineImages?.length
+        ? multipart("related", [
+            textPart("html", message.html),
+            ...message.inlineImages.map(inlinePart),
+          ])
+        : textPart("html", message.html);
+
+  const body =
+    htmlEntity === undefined
       ? textPart("plain", message.text)
-      : multipart("alternative", [
-          textPart("plain", message.text),
-          textPart("html", message.html),
-        ]);
+      : multipart("alternative", [textPart("plain", message.text), htmlEntity]);
   const entity = message.attachments?.length
     ? multipart("mixed", [body, ...message.attachments.map(attachmentPart)])
     : body;

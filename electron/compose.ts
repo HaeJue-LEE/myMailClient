@@ -1,4 +1,5 @@
 import type { gmail_v1 } from "@googleapis/gmail";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   type DraftContent,
@@ -9,9 +10,14 @@ import {
 import { emailSchema } from "@/features/mail/email";
 import { QUOTE_MARK } from "@/features/mail/reply";
 import { InvalidRequestError } from "./errors";
-import { formatMailbox, type OutgoingAttachment, type OutgoingMessage } from "./gmail/mime";
+import {
+  formatMailbox,
+  type OutgoingAttachment,
+  type OutgoingInlineImage,
+  type OutgoingMessage,
+} from "./gmail/mime";
 import { toDraftFields, toMailMessage } from "./gmail/parse";
-import { findDraft, getAttachmentData } from "./gmail/service";
+import { findDraft, getAttachmentData, resolveGmailInlineImages } from "./gmail/service";
 import type { SendAsAddress } from "@/features/mail/types";
 
 const addresses = z.array(emailSchema);
@@ -63,6 +69,7 @@ export async function openDraft(
   const found = await findDraft(gmail, messageId);
   if (!found) throw new InvalidRequestError("Draft not found");
   const message = toMailMessage(found.message);
+  await resolveGmailInlineImages(gmail, message, found.message);
   const fields = toDraftFields(found.message);
   const attachments: FileAttachment[] = [];
   for (const attachment of message.attachments) {
@@ -100,6 +107,62 @@ export function attachmentBytes(attachments: SendMessageInput["attachments"]) {
 /** `html` without the app's quote marker (`QUOTE_MARK`), which must not leave the app. */
 export function stripQuoteMark(html: string) {
   return html.replace(new RegExp(String.raw`\s${QUOTE_MARK}(?:=(?:""|''))?(?=[\s/>])`, "gi"), "");
+}
+
+const IMAGE_EXTENSION: Record<string, string> = {
+  png: "png",
+  jpeg: "jpg",
+  jpg: "jpg",
+  gif: "gif",
+  webp: "webp",
+  bmp: "bmp",
+  avif: "avif",
+};
+
+const IMG_TAG = /<img\b[^>]*>/gi;
+const DATA_IMG_SRC =
+  /(\bsrc\s*=\s*)(["'])data:image\/(png|jpeg|jpg|gif|webp|bmp|avif);base64,([A-Za-z0-9+/=\s]+)\2/i;
+
+/**
+ * Turns `<img src="data:image/...;base64,...">` tags into `cid:` references and
+ * inline MIME image parts, so mail programs (Gmail, Outlook, Naver, etc.) show
+ * pasted images instead of stripping `data:` URIs.
+ */
+export function extractInlineImages(html: string): {
+  html: string;
+  inlineImages: OutgoingInlineImage[];
+} {
+  if (!html.includes("data:image/") && !html.toLowerCase().includes("data:image/")) {
+    return { html, inlineImages: [] };
+  }
+  const inlineImages: OutgoingInlineImage[] = [];
+  const seen = new Map<string, string>();
+
+  const rewritten = html.replace(IMG_TAG, (tag) =>
+    tag.replace(
+      DATA_IMG_SRC,
+      (_match, prefix: string, quote: string, rawSubtype: string, rawBase64: string) => {
+        const lower = rawSubtype.toLowerCase();
+        const mimeType = `image/${lower === "jpg" ? "jpeg" : lower}`;
+        const cleanBase64 = rawBase64.replace(/\s+/g, "");
+        const key = `${mimeType}:${cleanBase64}`;
+        let cid = seen.get(key);
+        if (!cid) {
+          cid = `${randomUUID()}@mailclient`;
+          seen.set(key, cid);
+          inlineImages.push({
+            cid,
+            filename: `image-${inlineImages.length + 1}.${IMAGE_EXTENSION[lower] ?? "png"}`,
+            mimeType,
+            data: Buffer.from(cleanBase64, "base64"),
+          });
+        }
+        return `${prefix}${quote}cid:${cid}${quote}`;
+      },
+    ),
+  );
+
+  return { html: rewritten, inlineImages };
 }
 
 /** What building a message needs from the account it is sent from. */
@@ -143,8 +206,16 @@ export async function buildOutgoing(
           : await source.getAttachmentData(item.messageId, item.attachmentId),
     });
   }
-  // The real size of downloaded attachments, in case a reported size was off.
-  const total = attachments.reduce((sum, item) => sum + item.data.byteLength, 0);
+  const extracted =
+    input.html === undefined
+      ? undefined
+      : extractInlineImages(stripQuoteMark(input.html));
+  const inlineImages = extracted?.inlineImages ?? [];
+
+  // The real size of downloaded attachments plus inline images.
+  const total =
+    attachments.reduce((sum, item) => sum + item.data.byteLength, 0) +
+    inlineImages.reduce((sum, item) => sum + item.data.byteLength, 0);
   if (total > MAX_ATTACHMENT_BYTES) {
     throw new InvalidRequestError("Attachments exceed the size limit");
   }
@@ -156,10 +227,11 @@ export async function buildOutgoing(
     bcc: input.bcc,
     subject: input.subject,
     text: input.text,
-    html: input.html === undefined ? undefined : stripQuoteMark(input.html),
+    html: extracted?.html,
     inReplyTo: input.inReplyTo,
     references: input.references,
     attachments,
+    ...(inlineImages.length ? { inlineImages } : {}),
     threadId: input.threadId,
   };
 }
