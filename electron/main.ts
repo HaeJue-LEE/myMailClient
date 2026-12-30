@@ -13,6 +13,7 @@ import { mailPageUrl, resolveAppFile } from "./app-protocol";
 import { handleCertificateError } from "./apps/contents";
 import { registerAppsHandlers } from "./apps/ipc";
 import { AppViews } from "./apps/views";
+import { startAutoForwarder } from "./auto-forward";
 import { registerMailHandlers } from "./ipc";
 import { startScheduler } from "./scheduled";
 import { startUpdater } from "./updater";
@@ -237,5 +238,6 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     startUpdater();
     startScheduler();
+    startAutoForwarder();
   });
 }

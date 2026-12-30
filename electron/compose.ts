@@ -56,6 +56,7 @@ export const composeSchema = z.object({
   inReplyTo: headerValue.optional(),
   references: headerValue.optional(),
   draftId: id.optional(),
+  autoForwarded: z.boolean().optional(),
 }) satisfies z.ZodType<SendMessageInput>;
 
 /**
@@ -232,6 +233,7 @@ export async function buildOutgoing(
     references: input.references,
     attachments,
     ...(inlineImages.length ? { inlineImages } : {}),
+    ...(input.autoForwarded ? { autoForwarded: true } : {}),
     threadId: input.threadId,
   };
 }

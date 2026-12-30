@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import type { AutoForwardRuleInput } from "@/features/mail/auto-forward";
 import type {
   Account,
   IpcResult,
@@ -636,6 +637,61 @@ export function useCancelScheduled() {
       void queryClient.invalidateQueries({ queryKey: scheduledKey });
       void queryClient.invalidateQueries({ queryKey: draftListKey });
     },
+  });
+}
+
+const autoForwardKey = ["autoForward"];
+
+/** Auto-forward rules, check interval, and recent forward history. */
+export function useAutoForwardState() {
+  return useQuery({
+    queryKey: autoForwardKey,
+    queryFn: () => unwrap(bridge().getAutoForwardState()),
+    refetchInterval: 30 * 1000,
+  });
+}
+
+export function useSaveAutoForwardRule() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AutoForwardRuleInput) => unwrap(bridge().saveAutoForwardRule(input)),
+    onSuccess: (state) => queryClient.setQueryData(autoForwardKey, state),
+  });
+}
+
+export function useDeleteAutoForwardRule() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(bridge().deleteAutoForwardRule({ id })),
+    onSuccess: (state) => queryClient.setQueryData(autoForwardKey, state),
+  });
+}
+
+export function useSetAutoForwardInterval() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (intervalSeconds: number) =>
+      unwrap(bridge().setAutoForwardInterval({ intervalSeconds })),
+    onSuccess: (state) => queryClient.setQueryData(autoForwardKey, state),
+  });
+}
+
+export function useRunAutoForwardNow() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(bridge().runAutoForwardNow()),
+    onSuccess: (state) => {
+      queryClient.setQueryData(autoForwardKey, state);
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+    },
+  });
+}
+
+export function useClearAutoForwardLogs() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(bridge().clearAutoForwardLogs()),
+    onSuccess: (state) => queryClient.setQueryData(autoForwardKey, state),
   });
 }
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   useAccounts,
+  useAutoForwardState,
   useLabels,
   useOpenComposeWindow,
   useScheduled,
@@ -14,6 +15,7 @@ import { UpdateNotice } from "@/features/mail/components/app-update";
 import { Icon } from "@/features/mail/components/icon";
 import type { Account } from "@/features/mail/mail-accounts";
 import {
+  AUTO_FORWARD_HREF,
   CONTACTS_HREF,
   labelHref,
   listLabel,
@@ -45,7 +47,10 @@ export function Sidebar({ account }: { account: Account }) {
   const { data: labels = [] } = useLabels();
   const { data: accounts = [] } = useAccounts();
   const { data: scheduled = [] } = useScheduled();
+  const { data: autoForward } = useAutoForwardState();
   const failedScheduled = scheduled.some((mail) => mail.status === "failed");
+  const activeForwardRules = autoForward?.rules.filter((rule) => rule.enabled).length ?? 0;
+  const failedForward = autoForward?.logs[0]?.status === "failed";
   const switchAccount = useSwitchAccount();
   const openCompose = useOpenComposeWindow();
   const userLabels = labels.filter((label) => label.type === "user");
@@ -115,6 +120,22 @@ export function Sidebar({ account }: { account: Account }) {
                 title={failedScheduled ? "보내지 못한 예약 메일이 있습니다" : undefined}
               >
                 {scheduled.length}
+              </span>
+            )}
+          </Link>
+          <Link
+            href={AUTO_FORWARD_HREF}
+            aria-current={pathname === AUTO_FORWARD_HREF ? "page" : undefined}
+            className="flex items-center gap-2 rounded-md px-3 py-1.5 text-sm hover:bg-foreground/5 aria-[current=page]:bg-foreground/10 aria-[current=page]:font-medium"
+          >
+            <Icon name="filter" className="opacity-70" />
+            자동 전달
+            {activeForwardRules > 0 && (
+              <span
+                className={`ml-auto text-xs tabular-nums ${failedForward ? "font-semibold text-red-600" : "opacity-60"}`}
+                title={failedForward ? "최근 자동 전달에 실패한 메일이 있습니다" : "활성 자동 전달 규칙"}
+              >
+                {activeForwardRules}
               </span>
             )}
           </Link>

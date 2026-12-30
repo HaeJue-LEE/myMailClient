@@ -27,6 +27,8 @@ export type OutgoingMessage = {
   references?: string;
   attachments?: OutgoingAttachment[];
   inlineImages?: OutgoingInlineImage[];
+  /** Adds RFC 3834 loop-prevention headers (`Auto-Submitted: auto-forwarded`). */
+  autoForwarded?: boolean;
   /**
    * `Date` and `Message-ID` headers. Gmail adds its own, so they are set only
    * for mail that goes out over SMTP or is stored over IMAP.
@@ -225,6 +227,9 @@ export function buildMimeMessage(message: OutgoingMessage) {
     ...optionalHeader("Message-ID", message.messageId),
     ...optionalHeader("In-Reply-To", message.inReplyTo),
     ...optionalHeader("References", message.references),
+    ...(message.autoForwarded
+      ? ["Auto-Submitted: auto-forwarded", "X-Mail-Client-Auto-Forward: 1"]
+      : []),
     "MIME-Version: 1.0",
   ];
 

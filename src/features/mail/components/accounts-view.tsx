@@ -1,18 +1,22 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import {
   useAccount,
   useAccounts,
   useAppFeatures,
+  useAutoForwardState,
   useChooseAccountAvatar,
   useMailAccount,
   useMoveAccount,
   useRemoveAccount,
   useRemoveAccountAvatar,
+  useSetAutoForwardInterval,
   useSetShortcut,
   useSwitchAccount,
 } from "@/features/mail/api";
+import { AUTO_FORWARD_INTERVAL_OPTIONS } from "@/features/mail/auto-forward";
 import { AccountAvatar } from "@/features/mail/components/account-avatar";
 import { Icon } from "@/features/mail/components/icon";
 import { useDragReorder } from "@/features/mail/components/use-drag-reorder";
@@ -20,6 +24,7 @@ import { MailAccountForm } from "@/features/mail/components/mail-account-form";
 import { AppUpdate } from "@/features/mail/components/app-update";
 import { SettingsTransfer } from "@/features/mail/components/settings-transfer";
 import type { Account } from "@/features/mail/mail-accounts";
+import { AUTO_FORWARD_HREF } from "@/features/mail/routes";
 
 const KIND_LABEL: Record<Account["kind"], string> = {
   gmail: "Google",
@@ -147,6 +152,7 @@ export function AccountsView() {
           계정에서만 쓸 수 있습니다.
         </p>
 
+        <AutoForwardIntervalSetting />
         <SettingsTransfer hasAccounts={list.length > 0} />
         <AppUpdate />
         <Shortcuts />
@@ -159,6 +165,54 @@ const SHORTCUT_LABELS = [
   ["desktop", "바탕 화면"],
   ["startMenu", "시작 메뉴"],
 ] as const;
+
+/** Lets the user adjust the background mail check interval used by auto-forwarding. */
+function AutoForwardIntervalSetting() {
+  const { data: state } = useAutoForwardState();
+  const setIntervalMutation = useSetAutoForwardInterval();
+  if (!state) return null;
+  const activeCount = state.rules.filter((rule) => rule.enabled).length;
+
+  return (
+    <section
+      aria-labelledby="auto-forward-interval-title"
+      className="space-y-2 rounded-md border border-foreground/15 px-4 py-3"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <h2 id="auto-forward-interval-title" className="text-sm font-semibold">
+            자동 전달 메일 확인 주기
+          </h2>
+          <p className="text-xs opacity-60">
+            활성 규칙 {activeCount}개 · 설정한 주기로 새 수신 메일을 확인해 자동 전달합니다.
+          </p>
+        </div>
+        <select
+          aria-label="자동 전달 메일 확인 주기"
+          value={state.intervalSeconds}
+          disabled={setIntervalMutation.isPending}
+          onChange={(event) => setIntervalMutation.mutate(Number(event.target.value))}
+          className="h-8 rounded-md border border-foreground/20 bg-background px-2 text-sm outline-none focus:border-foreground/60"
+        >
+          {AUTO_FORWARD_INTERVAL_OPTIONS.map((option) => (
+            <option key={option.seconds} value={option.seconds}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <Link href={AUTO_FORWARD_HREF} className={`${ROW_BUTTON} border border-foreground/15`}>
+          <Icon name="filter" />
+          규칙 관리
+        </Link>
+      </div>
+      {setIntervalMutation.isError && (
+        <p role="alert" className="text-xs text-red-600">
+          확인 주기를 저장하지 못했습니다.
+        </p>
+      )}
+    </section>
+  );
+}
 
 /**
  * Desktop and Start menu shortcuts to the launcher exe. Shown only when the

@@ -91,6 +91,8 @@ export type MailMessage = {
   unread: boolean;
   /** An unsent draft (Gmail's DRAFT label). */
   isDraft: boolean;
+  /** True when the message carries an auto-forwarded header (loop guard). */
+  autoForwarded?: boolean;
 };
 
 export type MailThread = {

@@ -187,6 +187,10 @@ export function toMailMessage(
   parsed: ParsedMail,
   meta: { id: string; unread: boolean; isDraft: boolean; date: Date | string | undefined },
 ): MailMessage {
+  const autoSubmitted = String(parsed.headers.get("auto-submitted") ?? "").toLowerCase();
+  const autoForwarded =
+    autoSubmitted.includes("auto-forwarded") ||
+    parsed.headers.has("x-mail-client-auto-forward");
   return {
     id: meta.id,
     messageIdHeader: parsed.messageId || null,
@@ -202,5 +206,6 @@ export function toMailMessage(
     attachments: listedAttachments(parsed),
     unread: meta.unread,
     isDraft: meta.isDraft,
+    ...(autoForwarded ? { autoForwarded: true } : {}),
   };
 }

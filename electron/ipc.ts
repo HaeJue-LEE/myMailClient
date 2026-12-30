@@ -10,6 +10,11 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z, ZodError } from "zod";
 import {
+  autoForwardRuleInputSchema,
+  MAX_AUTO_FORWARD_INTERVAL_SECONDS,
+  MIN_AUTO_FORWARD_INTERVAL_SECONDS,
+} from "@/features/mail/auto-forward";
+import {
   channelOf,
   type IpcResult,
   type MailMethods,
@@ -51,6 +56,14 @@ import {
   removeCustomGoogleClient,
   saveCustomGoogleClient,
 } from "./google-client";
+import {
+  clearAutoForwardLogs,
+  deleteAutoForwardRule,
+  getAutoForwardState,
+  runAutoForwardNow,
+  saveAutoForwardRule,
+  setAutoForwardInterval,
+} from "./auto-forward";
 import { chooseAvatar, removeAvatar } from "./avatars";
 import {
   getActiveAccount,
@@ -479,6 +492,36 @@ export function registerMailHandlers(options: {
     cancelScheduled: {
       input: z.object({ id: z.string().uuid(), discard: z.boolean().optional() }),
       run: ({ id, discard }) => cancelScheduled(id, { discard: discard ?? false }),
+    },
+    getAutoForwardState: {
+      input: noInput,
+      run: getAutoForwardState,
+    },
+    saveAutoForwardRule: {
+      input: autoForwardRuleInputSchema,
+      run: (input) => saveAutoForwardRule(input),
+    },
+    deleteAutoForwardRule: {
+      input: z.object({ id: z.string().uuid() }),
+      run: ({ id }) => deleteAutoForwardRule(id),
+    },
+    setAutoForwardInterval: {
+      input: z.object({
+        intervalSeconds: z
+          .number()
+          .int()
+          .min(MIN_AUTO_FORWARD_INTERVAL_SECONDS)
+          .max(MAX_AUTO_FORWARD_INTERVAL_SECONDS),
+      }),
+      run: ({ intervalSeconds }) => setAutoForwardInterval(intervalSeconds),
+    },
+    runAutoForwardNow: {
+      input: noInput,
+      run: runAutoForwardNow,
+    },
+    clearAutoForwardLogs: {
+      input: noInput,
+      run: clearAutoForwardLogs,
     },
     saveDraft: {
       // Unlike sending, a draft may have no recipients yet.

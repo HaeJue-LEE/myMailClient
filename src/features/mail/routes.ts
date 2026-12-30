@@ -101,6 +101,7 @@ export function labelHref(labelId: string) {
 
 export const CONTACTS_HREF = "/mail/contacts";
 export const SCHEDULED_HREF = "/mail/scheduled";
+export const AUTO_FORWARD_HREF = "/mail/auto-forward";
 
 export const SERVER_SETTINGS_HREF = "/mail/settings";
 

@@ -1,6 +1,6 @@
 import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
-import { listedAttachments, parsedHasAttachment } from "../imap/parse";
+import { listedAttachments, parsedHasAttachment, toMailMessage } from "../imap/parse";
 import { buildMimeMessage, buildRawMessage, formatDate, formatMailbox, safeFilename } from "./mime";
 
 const base = {
@@ -180,6 +180,20 @@ describe("buildRawMessage", () => {
     expect(listedAttachments(withFile)).toEqual([
       expect.objectContaining({ filename: "report.pdf", mimeType: "application/pdf" }),
     ]);
+  });
+
+  it("writes RFC 3834 loop-prevention headers when autoForwarded is true", async () => {
+    const raw = buildMimeMessage({ ...base, autoForwarded: true });
+    expect(raw).toContain("Auto-Submitted: auto-forwarded\r\n");
+    expect(raw).toContain("X-Mail-Client-Auto-Forward: 1\r\n");
+    const parsed = await simpleParser(raw);
+    const message = toMailMessage(parsed, {
+      id: "m1",
+      unread: true,
+      isDraft: false,
+      date: undefined,
+    });
+    expect(message.autoForwarded).toBe(true);
   });
 });
 

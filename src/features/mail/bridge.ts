@@ -6,6 +6,10 @@ import type {
   ThreadPage,
 } from "@/features/mail/types";
 import type {
+  AutoForwardRuleInput,
+  AutoForwardState,
+} from "@/features/mail/auto-forward";
+import type {
   Account,
   MailAccountInput,
   MailAccountSettings,
@@ -96,6 +100,8 @@ export type SendMessageInput = {
   references?: string;
   /** The draft this message was saved as; sending it sends (and removes) the draft. */
   draftId?: string;
+  /** Set on auto-forwarded mail to attach RFC 3834 loop-prevention headers. */
+  autoForwarded?: boolean;
 };
 
 /** A saved draft, opened to keep writing it. */
@@ -298,6 +304,18 @@ export type MailMethods = {
    * is returned), or dropped with `discard`.
    */
   cancelScheduled: (input: { id: string; discard?: boolean }) => { draftId: string | null };
+  /** Auto-forward rules, check interval, and recent forward history. */
+  getAutoForwardState: () => AutoForwardState;
+  /** Creates or updates an auto-forward rule and returns the updated state. */
+  saveAutoForwardRule: (input: AutoForwardRuleInput) => AutoForwardState;
+  /** Removes an auto-forward rule and returns the updated state. */
+  deleteAutoForwardRule: (input: { id: string }) => AutoForwardState;
+  /** Changes how often the background auto-forwarder checks for new mail (seconds). */
+  setAutoForwardInterval: (input: { intervalSeconds: number }) => AutoForwardState;
+  /** Runs an immediate check across accounts with enabled auto-forward rules. */
+  runAutoForwardNow: () => AutoForwardState;
+  /** Clears the recent auto-forward history log. */
+  clearAutoForwardLogs: () => AutoForwardState;
   /** Addresses the account may send from (its own and verified Gmail aliases). */
   listSendAs: () => SendAsAddress[];
   /** Creates or updates (with `draftId`) a Gmail draft. Recipients may be empty. */
@@ -413,6 +431,12 @@ export const MAIL_METHODS = [
   "rescheduleSend",
   "sendScheduledNow",
   "cancelScheduled",
+  "getAutoForwardState",
+  "saveAutoForwardRule",
+  "deleteAutoForwardRule",
+  "setAutoForwardInterval",
+  "runAutoForwardNow",
+  "clearAutoForwardLogs",
   "listSendAs",
   "saveDraft",
   "deleteDraft",

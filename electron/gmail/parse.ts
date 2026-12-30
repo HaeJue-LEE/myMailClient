@@ -239,6 +239,11 @@ export function toMailMessage(message: Message): MailMessage {
   };
   if (message.payload) collect(message.payload, body);
 
+  const autoSubmitted = header(message, "Auto-Submitted").toLowerCase();
+  const autoForwarded =
+    autoSubmitted.includes("auto-forwarded") ||
+    Boolean(header(message, "X-Mail-Client-Auto-Forward").trim());
+
   return {
     id: message.id ?? "",
     messageIdHeader: header(message, "Message-ID") || null,
@@ -251,6 +256,7 @@ export function toMailMessage(message: Message): MailMessage {
     date: messageDate(message),
     unread: isUnread(message),
     isDraft: message.labelIds?.includes("DRAFT") ?? false,
+    ...(autoForwarded ? { autoForwarded: true } : {}),
     ...body,
   };
 }
